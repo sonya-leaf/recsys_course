@@ -1,0 +1,69 @@
+x-airflow-common: &airflow-common
+  build: .
+  image: povarenok-airflow:2.10.3-python3.11
+  environment:
+    AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: sqlite:////opt/airflow/metadata/airflow.db
+    AIRFLOW__WEBSERVER__SECRET_KEY: local-airflow-secret
+    POVARENOK_DATA_DIR: /opt/airflow/data
+    POVARENOK_DB: /opt/airflow/data/recipes.db
+  volumes:
+    - ./data:/opt/airflow/data
+    - airflow-metadata:/opt/airflow/metadata
+    - airflow-logs:/opt/airflow/logs
+
+services:
+  airflow-init:
+    <<: *airflow-common
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        set -e
+        airflow db migrate
+        if airflow users list --output json | grep -q '"username": "admin"'; then
+          airflow users reset-password --username admin --password admin
+        else
+          airflow users create \
+            --username admin \
+            --firstname Admin \
+            --lastname User \
+            --role Admin \
+            --email admin@example.com \
+            --password admin
+        fi
+    mem_limit: 1g
+    cpus: "0.5"
+
+  scheduler:
+    <<: *airflow-common
+    command: scheduler
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: "1.0"
+
+  webserver:
+    <<: *airflow-common
+    command: webserver
+    ports:
+      - "8080:8080"
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail http://localhost:8080/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    mem_limit: 1g
+    cpus: "0.5"
+
+volumes:
+  airflow-metadata:
+  airflow-logs:
